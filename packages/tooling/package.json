@@ -1,6 +1,6 @@
 {
   "name": "@joshuan/tooling",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "Shared strict TypeScript, ESLint, Vitest, SWC, and Next configuration",
   "type": "module",
   "sideEffects": false,
