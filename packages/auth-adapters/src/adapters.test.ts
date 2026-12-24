@@ -42,6 +42,26 @@ describe('Argon2PasswordHasher', () => {
     const hasher = new Argon2PasswordHasher({ concurrency: 1, maxQueued: 1 });
     await expect(hasher.dummyVerify()).resolves.toBeUndefined();
   });
+
+  it('reports a full queue instead of calling a correct password wrong', async () => {
+    const hasher = new Argon2PasswordHasher({ concurrency: 1, maxQueued: 0 });
+    const hash = await hasher.hash('correct');
+    const [first, second] = await Promise.allSettled([
+      hasher.verify(hash, 'correct'),
+      hasher.verify(hash, 'correct'),
+    ]);
+    expect(first).toEqual({ status: 'fulfilled', value: true });
+    expect(second).toMatchObject({
+      status: 'rejected',
+      reason: expect.any(AuthUnavailableError),
+    });
+  });
+
+  it('does not match a wrong password or an unreadable hash', async () => {
+    const hasher = new Argon2PasswordHasher();
+    await expect(hasher.verify(await hasher.hash('correct'), 'wrong')).resolves.toBe(false);
+    await expect(hasher.verify('not-an-argon2-hash', 'correct')).resolves.toBe(false);
+  });
 });
 
 describe('ConcurrencyGate', () => {

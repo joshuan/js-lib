@@ -2,7 +2,8 @@
 
 Node adapters with the security defaults used by the reference application:
 
-- Argon2id with bounded concurrency and queue length;
+- Argon2id with bounded concurrency and queue length; when the queue is full, `hash` and `verify`
+  reject with `AuthUnavailableError`, so an overload is never counted as a wrong password;
 - opaque 256-bit session tokens stored as SHA-256 hashes;
 - HMAC-protected numeric verification codes and tickets;
 - fail-closed Turnstile verification with timeout and response-size bounds;

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import argon2 from 'argon2';
-import { PasswordHasher } from '@joshuan/auth-core';
+import { AuthUnavailableError, PasswordHasher } from '@joshuan/auth-core';
 import { ConcurrencyGate } from './primitives.js';
 
 export type Argon2PasswordHasherOptions = {
@@ -36,10 +36,12 @@ export class Argon2PasswordHasher extends PasswordHasher {
     return this.gate.run(() => argon2.hash(password, this.hashOptions));
   }
 
+  /** An unreadable hash matches nothing; a full queue rejects, because nothing was compared. */
   async verify(hash: string, password: string): Promise<boolean> {
     try {
       return await this.gate.run(() => argon2.verify(hash, password));
-    } catch {
+    } catch (error) {
+      if (error instanceof AuthUnavailableError) throw error;
       return false;
     }
   }
