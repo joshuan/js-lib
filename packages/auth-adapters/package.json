@@ -1,6 +1,6 @@
 {
   "name": "@joshuan/auth-adapters",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Secure Node.js adapters for @joshuan/auth-core",
   "type": "module",
   "types": "./dist/types/index.d.ts",
@@ -38,7 +38,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.esm.json"
   },
   "dependencies": {
-    "@joshuan/auth-core": "0.1.1",
+    "@joshuan/auth-core": "0.1.2",
     "argon2": "^0.44.0",
     "nodemailer": "^9.0.5"
   },

@@ -1,6 +1,6 @@
 {
   "name": "@joshuan/testkit",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Authentication doubles and adapter conformance suites",
   "type": "module",
   "types": "./dist/types/index.d.ts",
@@ -41,7 +41,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.esm.json"
   },
   "dependencies": {
-    "@joshuan/auth-core": "0.1.1"
+    "@joshuan/auth-core": "0.1.2"
   },
   "peerDependencies": {
     "vitest": "^3.0.0 || ^4.0.0"

@@ -1,6 +1,6 @@
 {
   "name": "@joshuan/auth-core",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Framework-free authentication and server-side session flows",
   "type": "module",
   "types": "./dist/types/index.d.ts",

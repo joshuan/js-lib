@@ -1,6 +1,6 @@
 {
   "name": "@joshuan/http",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "HTTP contracts and secure Express/Nest adapters",
   "type": "module",
   "types": "./dist/types/index.d.ts",
