@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AuthRateLimitedError, InvalidCredentialsError } from './errors.js';
+import { AuthRateLimitedError, AuthUnavailableError, InvalidCredentialsError } from './errors.js';
 import { LoginService } from './login.js';
 import {
   AuthEvents,
@@ -119,5 +119,26 @@ describe('LoginService', () => {
       value.service.execute({ email: 'a@example.com', password: 'guess', userAgent: null }),
     ).rejects.toBeInstanceOf(AuthRateLimitedError);
     expect(value.hasher.verify).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares one dummy hash between concurrent logins and forgets a refused one', async () => {
+    const value = fixture(null, false);
+    vi.mocked(value.hasher.hash).mockRejectedValueOnce(new AuthUnavailableError());
+    const login = () =>
+      value.service.execute({ email: 'nobody@example.com', password: 'guess', userAgent: null });
+
+    const refused = await Promise.allSettled([login(), login()]);
+    expect(refused).toMatchObject([
+      { reason: expect.any(AuthUnavailableError) },
+      { reason: expect.any(AuthUnavailableError) },
+    ]);
+    expect(value.hasher.hash).toHaveBeenCalledTimes(1);
+
+    const answered = await Promise.allSettled([login(), login()]);
+    expect(answered).toMatchObject([
+      { reason: expect.any(InvalidCredentialsError) },
+      { reason: expect.any(InvalidCredentialsError) },
+    ]);
+    expect(value.hasher.hash).toHaveBeenCalledTimes(2);
   });
 });

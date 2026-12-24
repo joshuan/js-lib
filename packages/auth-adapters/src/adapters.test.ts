@@ -1,8 +1,19 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { AuthUnavailableError, type Clock } from '@joshuan/auth-core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  AuthUnavailableError,
+  InvalidCredentialsError,
+  LoginService,
+  NoopAuthEvents,
+  SessionService,
+  type AuthSessionRepository,
+  type AuthSession,
+  type AuthUser,
+  type AuthUserRepository,
+  type Clock,
+} from '@joshuan/auth-core';
 import { SafeLogEmailSender } from './email.js';
 import { ConcurrencyGate } from './primitives.js';
 import { InMemoryLoginAttempts } from './throttles.js';
@@ -55,6 +66,58 @@ describe('Argon2PasswordHasher', () => {
       status: 'rejected',
       reason: expect.any(AuthUnavailableError),
     });
+  });
+
+  it('verifies a dummy again after a full queue refused it', async () => {
+    const hasher = new Argon2PasswordHasher({ concurrency: 1, maxQueued: 0 });
+    const busy = hasher.hash('busy');
+    await expect(hasher.dummyVerify()).rejects.toBeInstanceOf(AuthUnavailableError);
+    await busy;
+    await expect(hasher.dummyVerify()).resolves.toBeUndefined();
+  });
+
+  it('answers a login alike whether or not the account exists, also when the queue is full', async () => {
+    const hasher = new Argon2PasswordHasher({ concurrency: 1, maxQueued: 0 });
+    const known: AuthUser = {
+      id: 'user',
+      email: 'known@example.com',
+      passwordHash: await hasher.hash('correct'),
+      active: true,
+    };
+    const users: AuthUserRepository<AuthUser> = {
+      findById: async () => null,
+      findByEmail: async (email) => (email === known.email ? known : null),
+    };
+    const attempts = { recordFailure: vi.fn(), retryAfterMs: () => 0, clear: vi.fn() };
+    const service = new LoginService(
+      users,
+      hasher,
+      { configured: false, verify: async () => true },
+      attempts,
+      new SessionService(
+        users,
+        {} as AuthSessionRepository<AuthSession>,
+        new CryptoSessionTokens(),
+        { now: () => new Date(0) },
+        1_000,
+      ),
+      new NoopAuthEvents(),
+    );
+    const refusal = (email: string): Promise<unknown> =>
+      service
+        .execute({ email, password: 'wrong', userAgent: null })
+        .catch((error: unknown) => error);
+
+    const busy = hasher.hash('busy');
+    const overloaded = [await refusal(known.email), await refusal('nobody@example.com')];
+    await busy;
+    expect(overloaded[0]).toBeInstanceOf(AuthUnavailableError);
+    expect(overloaded[1]).toEqual(overloaded[0]);
+    expect(attempts.recordFailure).not.toHaveBeenCalled();
+
+    const calm = [await refusal(known.email), await refusal('nobody@example.com')];
+    expect(calm[0]).toBeInstanceOf(InvalidCredentialsError);
+    expect(calm[1]).toEqual(calm[0]);
   });
 
   it('does not match a wrong password or an unreadable hash', async () => {

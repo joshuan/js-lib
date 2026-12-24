@@ -102,8 +102,12 @@ export class LoginService<TUser extends AuthUser, TSession extends AuthSession> 
     return { user, sessionToken: issued.token, expiresAt: issued.expiresAt };
   }
 
+  /** Hashed once and shared, but a refusal is forgotten: the next login hashes again. */
   private dummy(): Promise<string> {
-    this.dummyHash ??= this.hasher.hash(DUMMY_PASSWORD);
+    this.dummyHash ??= this.hasher.hash(DUMMY_PASSWORD).catch((error: unknown) => {
+      this.dummyHash = null;
+      throw error;
+    });
     return this.dummyHash;
   }
 }

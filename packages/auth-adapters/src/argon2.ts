@@ -48,7 +48,11 @@ export class Argon2PasswordHasher extends PasswordHasher {
 
   /** Performs a real verification when no account hash exists, flattening login timing. */
   async dummyVerify(): Promise<void> {
-    this.dummyHash ??= this.hash(randomBytes(24).toString('hex'));
+    // A refusal is forgotten, so that one full queue does not fail every later call.
+    this.dummyHash ??= this.hash(randomBytes(24).toString('hex')).catch((error: unknown) => {
+      this.dummyHash = null;
+      throw error;
+    });
     await this.verify(await this.dummyHash, 'not-the-password');
   }
 }
