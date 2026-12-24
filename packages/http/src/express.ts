@@ -143,6 +143,12 @@ export type PageSecurityPolicy = {
   readonly imageOrigins?: readonly string[];
   readonly objectOrigins?: readonly string[];
   readonly permissionsPolicy?: string;
+  /**
+   * Closes what the policy otherwise leaves open: `default-src 'self'` for frames, fonts, media and
+   * workers, `style-src 'self' 'unsafe-inline'`, and `object-src 'none'` unless `objectOrigins`
+   * names a source.
+   */
+  readonly strict?: boolean;
 };
 
 export type SecurityHeadersOptions = {
@@ -231,14 +237,17 @@ function pagePolicy(nonce: string, policy: PageSecurityPolicy | undefined): stri
   const connections = joinSources(policy?.connectOrigins);
   const images = joinSources(policy?.imageOrigins, ['data:']);
   const objects = joinSources(policy?.objectOrigins);
+  const strict = policy?.strict === true;
   return [
+    // Style attributes, which React writes, cannot carry a nonce.
+    ...(strict ? ["default-src 'self'", "style-src 'self' 'unsafe-inline'"] : []),
     "frame-ancestors 'none'",
     "base-uri 'none'",
     "form-action 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${scripts}`,
     `connect-src 'self'${connections}`,
     `img-src 'self'${images}`,
-    `object-src 'self'${objects}`,
+    strict && objects === '' ? "object-src 'none'" : `object-src 'self'${objects}`,
   ].join('; ');
 }
 

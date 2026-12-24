@@ -6,6 +6,7 @@ import {
   csrfOriginCheck,
   securityHeaders,
   sessionCookieHeader,
+  type PageSecurityPolicy,
 } from './express.js';
 
 describe('csrfOriginCheck', () => {
@@ -49,6 +50,28 @@ describe('securityHeaders', () => {
     const second = await request(app).get('/page');
     expect(first.body.policy).toContain("script-src 'self' 'nonce-");
     expect(first.body.policy).not.toBe(second.body.policy);
+  });
+
+  it('closes the directives a page leaves unsaid only in the strict policy', async () => {
+    const policyOf = async (page?: PageSecurityPolicy) => {
+      const app = express();
+      app.use(securityHeaders({ usesHttps: false, ...(page === undefined ? {} : { page }) }));
+      app.get('*path', (_req, response) => response.end());
+      const { headers } = await request(app).get('/page');
+      return String(headers['content-security-policy']).split('; ');
+    };
+
+    const strict = await policyOf({ strict: true });
+    expect(strict).toContain("default-src 'self'");
+    expect(strict).toContain("style-src 'self' 'unsafe-inline'");
+    expect(strict).toContain("object-src 'none'");
+    expect(await policyOf({ strict: true, objectOrigins: ['https://files.example'] })).toContain(
+      "object-src 'self' https://files.example",
+    );
+
+    const loose = await policyOf();
+    expect(loose).toContain("object-src 'self'");
+    expect(loose.some((directive) => /^(default|style)-src/.test(directive))).toBe(false);
   });
 
   it('does not trust caller-supplied CSP', async () => {

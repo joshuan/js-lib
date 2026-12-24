@@ -10,7 +10,7 @@ import {
   type ExceptionFilter,
   type PipeTransform,
 } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import {
   ApiErrorMapper,
   errorEnvelope,
@@ -47,11 +47,26 @@ export function ValidatedQuery<T>(schema: SafeParseSchema<T>): ParameterDecorato
   return Query(new SchemaValidationPipe(schema));
 }
 
+export type UnhandledException = {
+  readonly exception: unknown;
+  /** The identifier the request logger gave the request, if there is one. */
+  readonly requestId: string | null;
+  readonly request: Request;
+};
+
+export type DomainExceptionFilterOptions = {
+  /** Replaces the filter's own two log entries, the text and the exception, with the application's. */
+  readonly report?: (failure: UnhandledException) => void;
+};
+
 @Catch()
 export class DomainExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(DomainExceptionFilter.name);
 
-  constructor(private readonly mapper: ApiErrorMapper) {}
+  constructor(
+    private readonly mapper: ApiErrorMapper,
+    private readonly options: DomainExceptionFilterOptions = {},
+  ) {}
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const response = host.switchToHttp().getResponse<Response>();
@@ -77,11 +92,26 @@ export class DomainExceptionFilter implements ExceptionFilter {
       return;
     }
 
-    this.logger.error('Unhandled exception', exception);
+    this.report(exception, host.switchToHttp().getRequest<Request>());
     response
       .status(HttpStatus.INTERNAL_SERVER_ERROR)
       .json(errorEnvelope('INTERNAL', 'Internal server error'));
   }
+
+  private report(exception: unknown, request: Request): void {
+    const requestId = requestIdOf(request);
+    if (this.options.report !== undefined) {
+      this.options.report({ exception, requestId, request });
+      return;
+    }
+    const suffix = requestId === null ? '' : ` (request ${requestId})`;
+    this.logger.error(`Unhandled exception${suffix}`, exception);
+  }
+}
+
+function requestIdOf(request: object): string | null {
+  const id: unknown = Reflect.get(request, 'id');
+  return (typeof id === 'string' && id !== '') || typeof id === 'number' ? String(id) : null;
 }
 
 function issuesOf(result: ValidationFailure): readonly unknown[] {
