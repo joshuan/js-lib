@@ -83,6 +83,11 @@ export type BodyParserOptions = {
   readonly jsonLimit?: string | number;
   readonly skip?: (request: Request) => boolean;
   readonly urlencoded?: boolean;
+  /**
+   * Answers a body the parsers refuse with 413 `PAYLOAD_TOO_LARGE` or 400 `MALFORMED_BODY` and logs
+   * nothing: the parser's message quotes the body. Without it the error goes to Nest's filters.
+   */
+  readonly answerErrors?: boolean;
 };
 
 export type WireOptions = {
@@ -134,6 +139,8 @@ export async function wireNextNest(
         skip(request) ? forward() : formParser(request, response, forward),
       );
     }
+    // Right behind the parsers: Nest takes over every later error, before `errorMiddleware`.
+    if (parserOptions.answerErrors === true) server.use(apiPrefix, answerBodyError);
   }
 
   for (const middleware of options.afterBodyParsers ?? []) server.use(apiPrefix, middleware);
@@ -224,9 +231,38 @@ function isObject(value: unknown): value is { readonly default?: unknown } {
   return typeof value === 'object' && value !== null;
 }
 
-export function installSignalShutdown(application: Pick<RunningApplication, 'close'>): () => void {
+export type ShutdownFailure =
+  | { readonly reason: 'deadline'; readonly deadlineMs: number }
+  | { readonly reason: 'error'; readonly error: unknown };
+
+export type SignalShutdownOptions = {
+  /** How long the process may live after the signal; without it there is no limit. */
+  readonly deadlineMs?: number;
+  /** Reports a failed shutdown, right before the process exits with code 1. */
+  readonly onFailure?: (failure: ShutdownFailure) => void;
+};
+
+export function installSignalShutdown(
+  application: Pick<RunningApplication, 'close'>,
+  options: SignalShutdownOptions = {},
+): () => void {
+  const fail = (failure: ShutdownFailure): void => {
+    try {
+      (options.onFailure ?? printShutdownFailure)(failure);
+    } finally {
+      process.exit(1);
+    }
+  };
+  let started = false;
   const shutdown = (): void => {
-    void application.close();
+    if (started) return;
+    started = true;
+    const { deadlineMs } = options;
+    if (deadlineMs !== undefined) {
+      // Never cleared: it also ends a process that something keeps alive after a clean close.
+      setTimeout(() => fail({ reason: 'deadline', deadlineMs }), deadlineMs).unref();
+    }
+    application.close().catch((error: unknown) => fail({ reason: 'error', error }));
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
@@ -234,6 +270,40 @@ export function installSignalShutdown(application: Pick<RunningApplication, 'clo
     process.off('SIGINT', shutdown);
     process.off('SIGTERM', shutdown);
   };
+}
+
+function printShutdownFailure(failure: ShutdownFailure): void {
+  const text =
+    failure.reason === 'deadline'
+      ? `Shutdown did not finish in ${failure.deadlineMs} ms`
+      : `Shutdown failed: ${failure.error instanceof Error ? (failure.error.stack ?? failure.error.message) : String(failure.error)}`;
+  process.stderr.write(`${text}\n`);
+}
+
+const answerBodyError: ErrorRequestHandler = (error: unknown, _request, response, next) => {
+  if (response.headersSent || !isBodyError(error)) {
+    next(error);
+    return;
+  }
+  if (error.type === 'entity.too.large') {
+    response.status(413).json(errorEnvelope('PAYLOAD_TOO_LARGE', 'Request body is too large'));
+    return;
+  }
+  response.status(400).json(errorEnvelope('MALFORMED_BODY', 'Request body is not valid'));
+};
+
+/** body-parser marks its refusals with a `type`, such as `entity.parse.failed`, and a 4xx status. */
+function isBodyError(error: unknown): error is { readonly type: string; readonly status: number } {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'type' in error &&
+    typeof error.type === 'string' &&
+    'status' in error &&
+    typeof error.status === 'number' &&
+    error.status >= 400 &&
+    error.status < 500
+  );
 }
 
 function normalizePrefix(prefix: string): string {

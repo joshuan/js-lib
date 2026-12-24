@@ -2,14 +2,19 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Module } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { ExpressAdapter } from '@nestjs/platform-express';
 import express from 'express';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   bootstrapNextNest,
+  installSignalShutdown,
   wireNextNest,
   wireNextNestStack,
+  type BodyParserOptions,
   type NestApplicationLike,
+  type SignalShutdownOptions,
 } from './index.js';
 
 describe('wireNextNestStack', () => {
@@ -172,5 +177,98 @@ describe('bootstrapNextNest', () => {
   it('passes quiet to the Next server only when the application sets it', async () => {
     expect(await nextOptions(true)).toEqual({ dev: false, dir: '/application', quiet: true });
     expect(await nextOptions()).toEqual({ dev: false, dir: '/application' });
+  });
+});
+
+describe('unreadable request bodies', () => {
+  class RootModule {}
+  Module({})(RootModule);
+
+  async function post(body: string, bodyParsers: BodyParserOptions) {
+    const logged = vi.fn();
+    const logger = { log: () => {}, warn: () => {}, error: logged };
+    const server = express();
+    const nest = await NestFactory.create(RootModule, new ExpressAdapter(server), {
+      bodyParser: false,
+      logger,
+    });
+    await wireNextNest(server, nest, () => {}, { bodyParsers });
+    const response = await request(server)
+      .post('/api/items')
+      .set('Content-Type', 'application/json')
+      .send(body);
+    return { status: response.status, body: response.body, text: response.text, logged };
+  }
+
+  it('answers malformed JSON with an envelope that does not quote the body', async () => {
+    const answer = await post('{"password": hunter2', { answerErrors: true });
+    expect(answer.status).toBe(400);
+    expect(answer.body).toEqual({
+      error: { code: 'MALFORMED_BODY', message: 'Request body is not valid', details: null },
+    });
+    expect(answer.logged).not.toHaveBeenCalled();
+  });
+
+  it('answers an oversized body with 413 and does not log it as a fault', async () => {
+    const answer = await post('{"value":"0123456789"}', { answerErrors: true, jsonLimit: 10 });
+    expect(answer.status).toBe(413);
+    expect(answer.body.error.code).toBe('PAYLOAD_TOO_LARGE');
+    expect(answer.logged).not.toHaveBeenCalled();
+  });
+
+  it('leaves the error to Nest by default', async () => {
+    const answer = await post('{"password": hunter2', {});
+    expect(answer.status).toBe(400);
+    expect(answer.body).toMatchObject({ error: 'Bad Request', statusCode: 400 });
+  });
+});
+
+describe('installSignalShutdown', () => {
+  let uninstall = (): void => {};
+
+  afterEach(() => {
+    uninstall();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** Installs the shutdown and returns its signal handler: a real signal would end the tests. */
+  function install(close: () => Promise<void>, options?: SignalShutdownOptions) {
+    const exit = vi.spyOn(process, 'exit').mockReturnValue(undefined as never);
+    uninstall = installSignalShutdown({ close }, options);
+    const signal = process.listeners('SIGTERM').at(-1) as () => void;
+    return { exit, signal };
+  }
+
+  it('ends the process when closing takes longer than the deadline', () => {
+    vi.useFakeTimers();
+    const onFailure = vi.fn();
+    const { exit, signal } = install(() => new Promise(() => {}), { deadlineMs: 8_000, onFailure });
+    signal();
+    vi.advanceTimersByTime(7_999);
+    expect(exit).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(onFailure).toHaveBeenCalledWith({ reason: 'deadline', deadlineMs: 8_000 });
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it('reports a failed close and exits with an error', async () => {
+    const error = new Error('database is gone');
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const { exit, signal } = install(() => Promise.reject(error));
+    signal();
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('database is gone'));
+  });
+
+  it('closes once, sets no deadline by default and lets a clean close end by itself', async () => {
+    vi.useFakeTimers();
+    const close = vi.fn(() => Promise.resolve());
+    const { exit, signal } = install(close);
+    signal();
+    signal();
+    await vi.runAllTimersAsync();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(exit).not.toHaveBeenCalled();
   });
 });
