@@ -25,6 +25,7 @@ type NextApplicationLike = {
 type NextFactory = (options: {
   readonly dev: boolean;
   readonly dir: string;
+  readonly quiet?: boolean;
 }) => NextApplicationLike;
 
 export type NestApplicationLike = {
@@ -153,6 +154,8 @@ export type BootstrapOptions = WireOptions & {
   readonly dev: boolean;
   readonly port: number;
   readonly directory?: string;
+  /** Next's own setting: its server no longer prints page errors as text. */
+  readonly quiet?: boolean;
   readonly trustProxy?: string | number | boolean;
   readonly nestOptions?: Omit<NestApplicationOptions, 'bodyParser'>;
   readonly configureNest?: (application: INestApplication) => void | Promise<void>;
@@ -177,6 +180,7 @@ export async function bootstrapNextNest(options: BootstrapOptions): Promise<Runn
   const nextApplication = loadNext()({
     dev: options.dev,
     dir: options.directory ?? process.cwd(),
+    ...(options.quiet === undefined ? {} : { quiet: options.quiet }),
   });
   await nextApplication.prepare();
   const nextHandle = nextApplication.getRequestHandler();

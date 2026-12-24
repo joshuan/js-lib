@@ -1,7 +1,16 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Module } from '@nestjs/common';
 import express from 'express';
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
-import { wireNextNest, wireNextNestStack, type NestApplicationLike } from './index.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  bootstrapNextNest,
+  wireNextNest,
+  wireNextNestStack,
+  type NestApplicationLike,
+} from './index.js';
 
 describe('wireNextNestStack', () => {
   it('keeps the framework-independent middleware order around Nest init', async () => {
@@ -119,5 +128,49 @@ describe('wireNextNest', () => {
           .send('abc')
       ).body,
     ).toEqual({ data: { bytes: 3 } });
+  });
+});
+
+describe('bootstrapNextNest', () => {
+  class RootModule {}
+  Module({})(RootModule);
+  const directories: string[] = [];
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true })));
+  });
+
+  /** Starts the bootstrap in an application whose `next` answers with the options it was given. */
+  async function nextOptions(quiet?: boolean): Promise<unknown> {
+    const directory = await mkdtemp(join(tmpdir(), 'joshuan-next-nest-'));
+    directories.push(directory);
+    await mkdir(join(directory, 'node_modules/next'), { recursive: true });
+    await writeFile(join(directory, 'package.json'), '{}');
+    await writeFile(
+      join(directory, 'node_modules/next/index.js'),
+      `module.exports = (options) => ({
+        prepare: async () => {},
+        getRequestHandler: () => (_request, response) => response.json(options),
+        close: async () => {},
+      });`,
+    );
+    vi.spyOn(process, 'cwd').mockReturnValue(directory);
+    const application = await bootstrapNextNest({
+      rootModule: RootModule,
+      dev: false,
+      port: 0,
+      directory: '/application',
+      nestOptions: { logger: false },
+      ...(quiet === undefined ? {} : { quiet }),
+    });
+    const response = await request(application.listener).get('/');
+    await application.close();
+    return response.body;
+  }
+
+  it('passes quiet to the Next server only when the application sets it', async () => {
+    expect(await nextOptions(true)).toEqual({ dev: false, dir: '/application', quiet: true });
+    expect(await nextOptions()).toEqual({ dev: false, dir: '/application' });
   });
 });
