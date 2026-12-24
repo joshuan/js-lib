@@ -26,7 +26,7 @@ export function createNextVitestConfig(options = {}) {
           test: {
             ...common,
             name: 'web',
-            environment: 'jsdom',
+            environment: options.webEnvironment ?? 'jsdom',
             include: options.webInclude ?? ['src/**/*.test.tsx'],
           },
         },
@@ -81,7 +81,7 @@ export function createNestNextVitestConfig(options = {}) {
       plugins: [plugin()],
       test: {
         name: 'web',
-        environment: 'jsdom',
+        environment: options.webEnvironment ?? 'jsdom',
         globals: true,
         ...timeouts,
         pool: 'threads',

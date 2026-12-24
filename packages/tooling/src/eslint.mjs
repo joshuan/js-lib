@@ -23,6 +23,10 @@ const DEFAULT_FRAMEWORK_PACKAGES = [
   'multer',
 ];
 
+// Matched by name, so it needs no import resolver: a path that climbs out to `server`, or an alias
+// or base-URL import of it. `next/server` and folders of the web code named `server` do not match.
+const SERVER_IMPORT = '^(?:(?:\\./)?(?:\\.\\./)+|[@~#]/?)?(?:src/)?server(?:/|$)';
+
 export function createApplicationEslintConfig(options = {}) {
   const root = options.rootDirectory ?? process.cwd();
   const projects = options.projects ?? [
@@ -220,6 +224,27 @@ export function createApplicationEslintConfig(options = {}) {
       },
     },
     ...fsd,
+    ...(options.forbidServerImports === true
+      ? [
+          {
+            files: webFiles,
+            rules: {
+              '@typescript-eslint/no-restricted-imports': [
+                'error',
+                {
+                  patterns: [
+                    {
+                      regex: SERVER_IMPORT,
+                      message:
+                        'Browser code must not import server code; share wire shapes through src/shared/contracts.',
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ]
+      : []),
     {
       files: webFiles,
       ...react.configs['recommended-type-checked'],
